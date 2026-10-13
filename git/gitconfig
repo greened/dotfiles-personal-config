@@ -74,6 +74,15 @@
 [includeIf "gitdir:~/lib/"]
 	path = ~/lib/dotfiles-overlays/personal-config/git/identity-personal
 	path = ~/lib/dotfiles-overlays/personal-config/main/git/identity-personal
+# The four layers of the agent config, matched by a path component named
+# coding-agent-recipes or agent-recipes-*, so a clone outside the roots above
+# still takes this identity.
+[includeIf "gitdir:**/coding-agent-recipes/**"]
+	path = ~/lib/dotfiles-overlays/personal-config/git/identity-personal
+	path = ~/lib/dotfiles-overlays/personal-config/main/git/identity-personal
+[includeIf "gitdir:**/agent-recipes-*/**"]
+	path = ~/lib/dotfiles-overlays/personal-config/git/identity-personal
+	path = ~/lib/dotfiles-overlays/personal-config/main/git/identity-personal
 
 # ORDER IS LOAD-BEARING.  This include must stay at the BOTTOM of the file.
 #

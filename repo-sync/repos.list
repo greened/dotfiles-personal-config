@@ -10,6 +10,7 @@ mac-python  /opt/homebrew/bin/python3
 
 # vm-dir                     mac-dir
 root  ~/projects                 ~/projects
+# layout-mode: old
 root  ~/.claude/skills-personal  ~/projects/skills-personal
 root  ~/.claude/memory-personal  ~/projects/memory-personal
 root  ~/lib                      ~/lib
@@ -37,6 +38,10 @@ repo  git@github.com:greened/git-project-core-plugins.git
 push-trust  git@github.com:greened/git-project-core-plugins.git
 repo  git@github.com:greened/coding-agent-recipes.git
 push-trust  git@github.com:greened/coding-agent-recipes.git
+# A layer of the new agent config. repo-sync moves a repo only when both
+# machines have a clone of it, so the line can sit here before the switch.
+repo  git@github.com:greened/agent-recipes-personal.git
+push-trust  git@github.com:greened/agent-recipes-personal.git
 repo  git@github.com:greened/dotfiles-public.git
 push-trust  git@github.com:greened/dotfiles-public.git
 repo  git@github.com:greened/dotfiles-personal-config.git

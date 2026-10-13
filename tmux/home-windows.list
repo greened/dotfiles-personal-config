@@ -19,7 +19,7 @@
 # same tree whichever list built it.
 #
 # prevue-gaffer is one window because the pair is worked together, which is also
-# why memory-personal/SLUGS.map gives either project's slug both memories.
+# why the slug lines in SLUGS.map give either project's slug both memories.
 mirv            ~/projects/mirv
 dartt           ~/projects/dartt
 freebook        ~/projects/freebook

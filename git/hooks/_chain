@@ -15,6 +15,26 @@
 set -euo pipefail
 hook="$(basename "$0")"
 
+# The agent tools this calls live where the agent config layout puts them.
+# Only post-checkout, commit-msg and pre-push call one, so only they need
+# layout-mode.sh. post-checkout only skips the worktree wiring without it,
+# so it warns and carries on.
+hook_dir="$(cd "$(dirname "$0")" && pwd)"
+case "$hook" in
+  post-checkout|commit-msg|pre-push)
+    if ! . "$hook_dir/layout-mode.sh"; then
+      if [ "$hook" = post-checkout ]; then
+        echo "hooks: cannot read layout-mode.sh beside $0, so $hook skips the worktree wiring." >&2
+      else
+        echo "hooks: cannot read layout-mode.sh beside $0, so refusing." >&2
+      fi
+      echo "hooks: restore it with git -C \"$hook_dir\" checkout -- layout-mode.sh" >&2
+      [ "$hook" = post-checkout ] || exit 1
+      layout_tool() { return 1; }
+    fi
+    ;;
+esac
+
 # Where the work signals that NAME the employer live.  Not in this file: this
 # repo is published, and a list of "these are my employer's org and mail domain"
 # sitting in a published personal repo is the leak the scrub below protects
@@ -207,9 +227,9 @@ esac
 #     Together they fire exactly once, when a worktree is created.
 if [ "$hook" = "post-checkout" ]; then
   old="${1:-}"
-  wire="$HOME/.claude/skills-personal/bin/wt-wire.sh"
   case "$old" in
     0000000000000000000000000000000000000000)
+      wire="$(layout_tool wt-wire.sh || true)"
       adg="$(git rev-parse --absolute-git-dir 2>/dev/null || true)"
       cdg="$(git rev-parse --git-common-dir 2>/dev/null || true)"
       cdg="$(cd "$cdg" 2>/dev/null && pwd || true)"
@@ -261,7 +281,7 @@ fi
 hook_ai_trailer() {
   local ctx
   ctx="$(git config --get trailer.policyPath 2>/dev/null || true)"
-  [ -n "$ctx" ] || ctx="$HOME/.claude/skills-personal/bin/commit-context.py"
+  [ -n "$ctx" ] || ctx="$(layout_tool commit-context.py || true)"
   [ -f "$ctx" ] && command -v python3 >/dev/null 2>&1 || return 0
   local got err
   err="$(mktemp)"
@@ -327,7 +347,7 @@ if [ "$hook" = "commit-msg" ]; then
   # selftest needs a path it can name, because it runs under a throwaway HOME
   # where the default resolves to nothing and the whole arm would skip itself.
   lint="$(git config --get prose.lintPath 2>/dev/null || true)"
-  [ -n "$lint" ] || lint="$HOME/.claude/skills-personal/bin/prose-lint.py"
+  [ -n "$lint" ] || lint="$(layout_tool prose-lint.py || true)"
 
   hook_mtime() {   # portable: GNU stat, then BSD stat
     stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0
@@ -356,8 +376,14 @@ if [ "$hook" = "commit-msg" ]; then
   # place this hook ever speaks.
   hook_origin="$(git config --get remote.origin.url 2>/dev/null || true)"
   case "$hook_origin" in
+    # layout-mode: old
     *skills-personal*|*memory-personal*) gated=1 ;;
   esac
+  if [ "$(layout_mode)" = new ]; then
+    case "$hook_origin" in
+      *[:/]coding-agent-recipes*|*[:/]agent-recipes-*) gated=1 ;;
+    esac
+  fi
 
   if [ -z "$gated" ] && [ -f "$lint" ] && command -v python3 >/dev/null 2>&1; then
     body="$(mktemp)"
@@ -979,6 +1005,243 @@ if [ "$hook" = "pre-commit" ] || [ "$hook" = "pre-push" ]; then
       echo "scrub: a genuine false positive means narrowing the rule, not skipping it." >&2
       exit 1
     fi
+  fi
+fi
+
+# 6) pre-push policy: check a push to one of the two agent config layers that
+#    leave the work context with that layer's leak check, extract-check.sh.
+#
+#    The scrub above reads each pushed commit. This reads the layer as a whole
+#    and checks its links against the other layers the machine file lists. It
+#    checks the tree of each pushed tip, exported to a temp dir, so what it
+#    reads is what the push publishes whatever is checked out here.
+#
+#    It runs only in the new layout. Before the switch the other layers,
+#    layer.conf and MANIFEST do not exist, so there is nothing to check a
+#    tree against and the scrub alone guards the push. A broken layout
+#    refuses.
+#
+#    The pushed tree never decides how strictly it is checked. The layer
+#    comes from the URL, the tier vocabulary is the installed tiers.conf, and
+#    the tree's layer.conf must match that layer's line in it. A push that
+#    names a layer by its URL or its origin is checked, and any doubt about
+#    it refuses.
+hook_layer_of() {
+  local u
+  u="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  u="${u%/}"
+  u="${u%.git}"
+  case "$u" in
+    *[:/]greened/coding-agent-recipes) printf base ;;
+    *[:/]greened/agent-recipes-personal) printf personal-private ;;
+  esac
+}
+
+if [ "$hook" = "pre-push" ]; then
+  # ec_fail WHAT FIX says what is wrong and how to fix it, and refuses.
+  ec_fail() {
+    echo "extract-check: $1, so refusing." >&2
+    echo "extract-check: $2" >&2
+    exit 1
+  }
+  ec_broken="run ~/.claude/bin/layout-mode to see its answer, fix the layout, then push again."
+  ec_layer="$(hook_layer_of "${2:-}")"
+  ec_origin="$(hook_layer_of "$(git config --get remote.origin.url 2>/dev/null || true)")"
+  if [ -n "$ec_layer$ec_origin" ]; then
+    case "$(layout_mode)" in
+      new) ;;
+      # layout-mode: old
+      old) ec_layer="" ec_origin="" ;;
+      *) ec_fail "the agent config layout is broken" "$ec_broken" ;;
+    esac
+  fi
+  if [ -n "$ec_layer" ] && [ -n "$ec_origin" ] && [ "$ec_layer" != "$ec_origin" ]; then
+    ec_fail "the origin is the $ec_origin layer and the push goes to the $ec_layer layer" \
+      "push each layer from its own clone, or point origin at the $ec_layer layer: git remote set-url origin <its url>"
+  fi
+  [ -n "$ec_layer" ] || ec_layer="$ec_origin"
+fi
+
+# ec_py TIER_VOCAB_PY TIERS_CONF MODE LAYER [LAYER_CONF] loads TIERS_CONF
+# through TIER_VOCAB_PY, the module extract-check.sh uses. It exits 2 when
+# the vocabulary cannot be read and 3 when it has no LAYER line. MODE layers
+# prints every layer. MODE conf exits 4 unless LAYER_CONF matches the LAYER
+# line, read as tier-audit.py's read_conf reads it.
+ec_py='
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("tier_vocab", sys.argv[1])
+tv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tv)
+try:
+    v = tv.Vocab(sys.argv[2])
+except (tv.VocabError, OSError) as e:
+    print("extract-check: %s" % e, file=sys.stderr)
+    sys.exit(2)
+mode, layer = sys.argv[3], sys.argv[4]
+if layer not in v.layers:
+    sys.exit(3)
+if mode == "layers":
+    print("\n".join(v.ordered()))
+    sys.exit(0)
+conf = {}
+with open(sys.argv[5]) as fh:
+    for line in fh:
+        line = line.split("#", 1)[0].strip()
+        if "=" in line:
+            k, val = line.split("=", 1)
+            conf[k.strip()] = val.strip()
+want = (layer, v.layers[layer], v.sees[layer])
+try:
+    got = (conf["name"], int(conf["order"]),
+           set(conf["may_reference"].split()) | {conf["name"]})
+except (KeyError, ValueError):
+    got = None
+if got != want:
+    print("extract-check: tiers.conf has name = %s, order = %d, may_reference = %s"
+          % (want[0], want[1], " ".join(sorted(want[2]))), file=sys.stderr)
+    print("extract-check: layer.conf has %s" % (", ".join(
+        "%s = %s" % (k, conf[k]) for k in ("name", "order", "may_reference")
+        if k in conf) or "none of them"), file=sys.stderr)
+    sys.exit(4)
+'
+
+if [ "$hook" = "pre-push" ] && [ -n "$ec_layer" ]; then
+  # extract-check reads a whole tree, so each distinct tip is checked once and
+  # the commits under it are left to the scrub.
+  ec_tips=()
+  ec_seen=" "
+  while read -r _ ec_sha _ _; do
+    [ -n "$ec_sha" ] && [ "$ec_sha" != 0000000000000000000000000000000000000000 ] || continue
+    case "$ec_seen" in *" $ec_sha "*) continue ;; esac
+    ec_seen="$ec_seen$ec_sha "
+    ec_tips+=("$ec_sha")
+  done < <(printf '%s\n' "$push_refs")
+
+  if [ "${#ec_tips[@]}" -gt 0 ]; then
+    ec_tool="$(layout_tool extract-check.sh)" || ec_fail "the agent config layout is broken" "$ec_broken"
+    ec_pull="pull the agent config layers, then push again."
+    [ -f "$ec_tool" ] || ec_fail "no extract-check.sh at $ec_tool" "$ec_pull"
+    ec_tvpy="$(dirname "$ec_tool")/tier_vocab.py"
+    [ -f "$ec_tvpy" ] || ec_fail "no tier_vocab.py at $ec_tvpy" "$ec_pull"
+
+    # tier_vocab.py prefers a tiers.conf in the tree it checks, so the
+    # installed one, in the dir above the tool's bin/, is named for it.
+    ec_vocab="$(dirname "$(dirname "$ec_tool")")/tiers.conf"
+    [ -f "$ec_vocab" ] && [ -r "$ec_vocab" ] || ec_fail "no readable tiers.conf at $ec_vocab" "$ec_pull"
+    ec_rc=0
+    ec_want="$(python3 -I -c "$ec_py" "$ec_tvpy" "$ec_vocab" layers "$ec_layer")" || ec_rc=$?
+    case "$ec_rc" in
+      0) ;;
+      3) ec_fail "$ec_vocab has no line for the $ec_layer layer" \
+           "add the $ec_layer layer to tiers.conf in the agent config, pull it, then push again." ;;
+      *) ec_fail "tier_vocab.py cannot read $ec_vocab" \
+           "fix the error above in tiers.conf in the agent config, or $ec_pull" ;;
+    esac
+
+    ec_terms="$(git config --get scrub.termsFile 2>/dev/null || true)"
+    [ -n "$ec_terms" ] || ec_terms="$HOME/.config/git-scrub-terms"
+    [ -f "$ec_terms" ] && [ -r "$ec_terms" ] || ec_fail "no readable term list at $ec_terms" \
+      "put the term list at $ec_terms, or name one with git config scrub.termsFile <path>"
+
+    ec_name() {
+      sed -nE 's/^name[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\1/p' "$1" 2>/dev/null || true
+    }
+    ec_empty="$(git hash-object -t tree /dev/null)" || ec_fail "git cannot name the empty tree" \
+      "run git hash-object -t tree /dev/null here to see why, fix it, then push again."
+    ec_restore="restore layer.conf to match the $ec_layer line of $ec_vocab. A meant change goes in tiers.conf in the agent config, then pull it and push again."
+
+    # The link check needs every other layer, or a link to one this layer
+    # may not see goes unseen. They are the clones the machine file lists,
+    # the one compose reads. Trees of the pushed layer are skipped by name.
+    # Two trees of another name refuse, since only one can be read.
+    ec_machine="$HOME/.config/agent-recipes/layers"
+    ec_line="list each layer there as '<absolute path> [<git url>]', as compose reads it, then push again."
+    [ -f "$ec_machine" ] && [ -r "$ec_machine" ] ||
+      ec_fail "no readable machine file at $ec_machine" "$ec_line"
+    ec_found=""
+    while read -r ec_d _ ec_rest || [ -n "$ec_d" ]; do
+      case "$ec_d" in
+        ''|'#'*) continue ;;
+        /*) ;;
+        *) ec_fail "$ec_machine names $ec_d, which is not an absolute path" "$ec_line" ;;
+      esac
+      [ -z "$ec_rest" ] || ec_fail "$ec_machine has more than a path and a URL on the $ec_d line" "$ec_line"
+      [ -f "$ec_d/layer.conf" ] || ec_fail "$ec_machine lists $ec_d, which has no layer.conf" \
+        "clone the layer there, or correct the path, then push again."
+      ec_n="$(ec_name "$ec_d/layer.conf")"
+      [ -n "$ec_n" ] && [ "$ec_n" != "$ec_layer" ] || continue
+      ec_p="$(printf '%s' "$ec_found" | awk -F '\t' -v n="$ec_n" '$1 == n { print $2; exit }')"
+      [ -z "$ec_p" ] || ec_fail "$ec_machine lists two trees of the $ec_n layer, $ec_p and $ec_d" \
+        "keep one line for each layer there, then push again."
+      ec_found="$ec_found$ec_n	$ec_d
+"
+    done < "$ec_machine"
+    ec_missing=""
+    for ec_n in $ec_want; do
+      [ "$ec_n" != "$ec_layer" ] || continue
+      printf '%s' "$ec_found" | awk -F '\t' -v n="$ec_n" '$1 == n { f = 1 } END { exit !f }' ||
+        ec_missing="$ec_missing $ec_n"
+    done
+    [ -z "$ec_missing" ] || ec_fail "$ec_machine lists no tree of the${ec_missing} layer for the link check" \
+      "clone the missing layer and $ec_line"
+
+    # ec_check_tip SHA checks the tree of SHA. It runs in a subshell, so the
+    # EXIT trap that removes its temp dir leaves the scrub's own trap alone.
+    ec_check_tip() {
+      local sha="$1" out n d l ent rc=0
+      ent="$(git ls-tree "$sha" -- layer.conf)" ||
+        ec_fail "git cannot list layer.conf in ${sha:0:12}" \
+          "fix the git error above and push again."
+      [ -n "$ent" ] || ec_fail "${sha:0:12} has no layer.conf" "$ec_restore"
+      # The tools read layer.conf by its path, so a link would have them
+      # read a file the push does not publish.
+      case "$ent" in
+        "100644 blob "*) ;;
+        *) ec_fail "layer.conf in ${sha:0:12} is not a regular file" \
+             "make layer.conf a plain file with mode 100644, not a link or an executable, commit and push again." ;;
+      esac
+      ec_tmp="$(mktemp -d)" || ec_fail "cannot make a temp dir to check ${sha:0:12}" \
+        "make ${TMPDIR:-/tmp} writable or point TMPDIR at a dir that is, then push again."
+      trap 'rm -rf "$ec_tmp"' EXIT
+      # The view holds this tree and the other layers alone. tier-audit.py
+      # refuses a tree when another tree of its name sorts after it, so a
+      # worktree of this layer beside the export would fail the check. The
+      # links below all end in .layer, so this name is never one of them.
+      out="$ec_tmp/view/$ec_layer"
+      # Attributes in the pushed tree could re-encode a file on export and
+      # hide a term from the scan, so none are read. The work tree is named,
+      # since a push from a bare umbrella root has none.
+      mkdir -p "$out" &&
+        GIT_INDEX_FILE="$ec_tmp/index" git --attr-source="$ec_empty" read-tree "$sha^{tree}" >&2 &&
+        GIT_INDEX_FILE="$ec_tmp/index" git --attr-source="$ec_empty" --work-tree="$out" \
+          checkout-index -a -f >&2 ||
+        ec_fail "cannot export the tree of ${sha:0:12} to check it" \
+          "fix the git error above and push again. The export needs a git that knows --attr-source."
+      # The export is what the tools read, so it is what is held to tiers.conf.
+      python3 -I -c "$ec_py" "$ec_tvpy" "$ec_vocab" conf "$ec_layer" "$out/layer.conf" || rc=$?
+      case "$rc" in
+        0) ;;
+        4) ec_fail "the layer.conf in ${sha:0:12} does not match the $ec_layer line of $ec_vocab" "$ec_restore" ;;
+        *) ec_fail "cannot hold the layer.conf in ${sha:0:12} to $ec_vocab" \
+             "fix the error above, or $ec_pull" ;;
+      esac
+      while IFS='	' read -r n d; do
+        [ -n "$n" ] || continue
+        l="$ec_tmp/view/$n.layer"
+        [ ! -e "$l" ] && ln -s "$d" "$l" || ec_fail "cannot link $d into the view" \
+          "make ${TMPDIR:-/tmp} writable or point TMPDIR at a dir that is, then push again."
+      done <<< "$ec_found"
+      TIER_VOCAB="$ec_vocab" TIER_VOCAB_PY="$ec_tvpy" EXTRACT_ROOT="$out" SCRUB_TERMS="$ec_terms" \
+        SCRUB_RULES="$hook_dir/scrub-rules.sh" \
+        bash "$ec_tool" "$ec_layer" >&2 || rc=$?
+      [ "$rc" = 0 ] || ec_fail "the $ec_layer layer did not pass in ${sha:0:12}" \
+        "fix the hits or the error listed above, commit and push again."
+    }
+    for ec_sha in "${ec_tips[@]}"; do
+      ( ec_check_tip "$ec_sha" ) || exit 1
+    done
   fi
 fi
 exit 0

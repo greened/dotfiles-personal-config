@@ -25,7 +25,12 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-lint="$HOME/.claude/skills-personal/bin/prose-lint.py"
+# shellcheck source=layout-mode.sh
+. "$here/layout-mode.sh"
+if ! lint="$(layout_tool prose-lint.py)"; then
+    echo "FAIL  the agent config layout is broken, so prose-lint.py cannot be found" >&2
+    exit 1
+fi
 
 if [ ! -f "$lint" ]; then
     echo "SKIP: no prose-lint.py at $lint, so the arm is inert here" >&2
