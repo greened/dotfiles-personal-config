@@ -767,10 +767,11 @@ cg_judge() {
     return 0
   fi
   # A detached HEAD is decided here, before the branch rules below. Without
-  # a record or a live operation it may only move to content a branch or a
-  # published remote-tracking ref already has, so `git checkout <sha>'
-  # works, or back to an ancestor of where it is. A new commit made on it is
-  # on no ref yet and is no ancestor, so neither rule passes one.
+  # a record, a live operation or a fresh *-bazel temp clone it may only move
+  # to content a branch or a published remote-tracking ref already has, so
+  # `git checkout <sha>' works, or back to an ancestor of where it is. A new
+  # commit made on it is on no ref yet and is no ancestor, so neither rule
+  # passes one.
   if [ "$ref" = HEAD ]; then
     if cg_published "$new" --branches; then
       cg_why="a local branch or a published remote-tracking ref already has it"
@@ -782,6 +783,10 @@ cg_judge() {
     fi
     if cg_live_op; then
       cg_why="rebase-land operation $cg_op_nonce is live"
+      return 0
+    fi
+    if [ "$real" = none ] && cg_fetch_clone "$new"; then
+      cg_why="a fresh *-bazel temp clone checks out the commit in its name"
       return 0
     fi
     cg_why="a new commit on a detached HEAD, outside a rebase-land operation and with no commit record"
@@ -810,6 +815,40 @@ cg_judge() {
 }
 
 cg_is_ancestor() { cg_git merge-base --is-ancestor "$1" "$2" 2>/dev/null; }
+
+# cg_fetch_clone SHA: HEAD takes its first value, SHA, in a fresh clone a
+# build tool made to check out that commit. Its name is
+# `<owner>_<repo>_<sha>.tmp.' plus the 8 characters Python's mkdtemp adds,
+# directly under a `*-bazel' directory. Any one marker is easy to come by,
+# so all must hold. The git dir must be the top level's own, so a linked
+# worktree never passes.
+cg_fetch_clone() {
+  local sha="$1" top base parent repo gd cdir b urls url id fh
+  local name_re='^([A-Za-z0-9_-]+)_([0-9a-f]{40})\.tmp\.[a-z0-9_]{8}$'
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  base="${top##*/}" parent="${top%/*}"
+  parent="${parent##*/}"
+  [[ "$base" =~ $name_re ]] && [ "${BASH_REMATCH[2]}" = "$sha" ] || return 1
+  repo="${BASH_REMATCH[1]}"
+  case "$parent" in ?*-bazel) ;; *) return 1 ;; esac
+  gd="$(git rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  cdir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ "$gd" = "$top/.git" ] && [ "$cdir" = "$gd" ] || return 1
+  b="$(cg_git for-each-ref --count=1 refs/heads 2>/dev/null)" || return 1
+  [ -z "$b" ] || return 1
+  [ "$(cg_git remote 2>/dev/null)" = origin ] || return 1
+  cg_effective_urls "" origin || return 1
+  urls="$cg_urls"
+  while IFS= read -r url; do
+    cg_classify_url "$url"
+    [ "$cg_u_kind" = net ] || return 1
+    id="$(cg_canon_remote "$url")" || return 1
+    id="${id#*/}" id="${id//\//_}" id="${id//./_}"
+    [ "$id" = "$repo" ] || return 1
+  done <<< "$urls"
+  IFS= read -r fh 2>/dev/null < "$gd/FETCH_HEAD" || return 1
+  [[ "$fh" == "$sha"$'\t'* ]]
+}
 
 # --- Hooks -----------------------------------------------------------------
 

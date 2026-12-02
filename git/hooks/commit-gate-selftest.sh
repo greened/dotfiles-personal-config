@@ -759,6 +759,128 @@ stage "$r" d.txt d
 run "a live operation does not cover a commit outside its rebase" refuse "$r" \
     claude git commit -q -m detached
 
+# --- A build tool's temp clone under *-bazel ------------------------------
+
+# A build tool makes a fresh repo named for one commit, directly under a
+# `*-bazel' directory, with a network origin for the same repo. It fetches
+# that commit and checks out FETCH_HEAD. The test fetches from a local path,
+# so origin is never contacted.
+cpsrc="$root/cp-src"
+new_repo "$cpsrc" ""
+cpa="$(tip "$cpsrc")"
+git -C "$cpsrc" checkout -q -b other
+stage "$cpsrc" o.txt o; git -C "$cpsrc" commit -q -m other
+git -C "$cpsrc" checkout -q main
+git -C "$cpsrc" config uploadpack.allowFilter true
+cpurl=https://x-access-token@github.com/Acme/cloud-platform.git
+# fc_make DIR [ORIGIN] [REF...] makes the fresh clone and fetches each REF in
+# turn, main by default, as the build tool does. Origin points at the local
+# path for the fetch and at ORIGIN after it. The blobs are fetched too,
+# since a checkout would ask ORIGIN for them.
+fc_make() {
+    local d="$1" url="${2-$cpurl}" ref
+    shift
+    [ "$#" = 0 ] || shift
+    git init -q "$d"
+    git -C "$d" remote add origin "file://$cpsrc"
+    for ref in "${@:-main}"; do
+        git -C "$d" fetch -q --depth 1 --filter=blob:none --refmap= origin "$ref"
+        git -C "$d" rev-list --objects --missing=print FETCH_HEAD |
+            sed -n 's/^?//p' | git -C "$d" cat-file --batch > /dev/null
+    done
+    git -C "$d" remote set-url origin "$url"
+}
+fcname="Acme_cloud-platform_$cpa.tmp.k3_9xq0z"
+
+r="$root/cb-cloud-platform-bazel/$fcname"
+fc_make "$r"
+run "a fresh *-bazel temp clone checks out the commit in its name" pass "$r" \
+    claude git checkout -q FETCH_HEAD
+is "and HEAD is that commit" [ "$(tip "$r")" = "$cpa" ]
+is "and the log says why" \
+   grep -qF 'a fresh *-bazel temp clone checks out the commit in its name' "$log"
+stage "$r" n.txt n
+run "a new commit in that clone is still refused" refuse "$r" \
+    claude git commit -q -m "new in clone"
+said "it names the detached HEAD" "on a detached HEAD"
+# A worktree's HEAD starts out unborn as well. The fetch writes FETCH_HEAD in
+# the worktree's own git dir.
+w="$root/wt-bazel/$fcname"
+mkdir -p "${w%/*}"
+git -C "$r" worktree add -q --orphan -b fc-wt "$w"
+git -C "$w" fetch -q "$cpsrc" main
+run "a linked worktree of that clone is refused" refuse "$w" \
+    claude git checkout -q FETCH_HEAD
+
+r="$root/scp-bazel/$fcname"
+fc_make "$r" git@github.com:Acme/cloud-platform.git
+run "an scp-form origin for the same repo passes" pass "$r" \
+    claude git checkout -q FETCH_HEAD
+is "and HEAD is that commit" [ "$(tip "$r")" = "$cpa" ]
+
+# A parent not named *-bazel is gated.
+r="$root/proj-cache/$fcname"
+fc_make "$r"
+run "the same clone under a directory not named *-bazel is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/cb-cloud-platform-bazel/Acme_cloud-platform_$cpa"
+fc_make "$r"
+run "a *-bazel clone without the .tmp. suffix is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/proj-bazel/notes.tmp.k3_9xq0z"
+fc_make "$r"
+run "a repo named with .tmp. but no pinned commit is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/x-bazel/Acme_cloud-platform_$cpa.tmp.k3_9xq0z/repo"
+fc_make "$r"
+run "a repo with the shape higher in its path is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b2-bazel/$fcname"
+fc_make "$r" "$cpurl" main other
+run "a checkout of a commit FETCH_HEAD does not name is refused" refuse "$r" \
+    claude git checkout -q --detach "$cpa"
+r="$root/b3-bazel/Acme_cloud-platform_$(tip "$cpsrc" other).tmp.k3_9xq0z"
+fc_make "$r"
+run "a name that holds another commit is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b4-bazel/$fcname"
+fc_make "$r" https://github.com/Acme/other-repo.git
+run "an origin for another repo is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b4p-bazel/$fcname"
+fc_make "$r"
+git -C "$r" remote set-url --push origin https://github.com/Acme/other.git
+run "a push URL for another repo is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b5-bazel/$fcname"
+fc_make "$r"
+git -C "$r" remote add second https://github.com/Acme/cloud-platform.git
+run "a second remote is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b6-bazel/$fcname"
+fc_make "$r" "ext::git-upload-pack $cpsrc"
+run "an origin that is not a network remote is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+# The branch's commit does not reach the one in the name, so only the rule
+# that no branch exists decides.
+r="$root/b7-bazel/$fcname"
+fc_make "$r"
+git -C "$r" update-ref refs/heads/keep \
+    "$(git -C "$r" commit-tree "$(git -C "$r" mktree < /dev/null)" -m keep)"
+run "a clone that has a branch is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b8-bazel/$fcname"
+fc_make "$r"
+git -C "$r" update-ref --no-deref HEAD \
+    "$(git -C "$r" commit-tree "$(git -C "$r" mktree < /dev/null)" -m prior)"
+run "a clone whose HEAD already has a value is refused" refuse "$r" \
+    claude git checkout -q FETCH_HEAD
+r="$root/b9-bazel/$fcname"
+fc_make "$r"
+rm -f "$r/.git/FETCH_HEAD"
+run "a clone with no FETCH_HEAD is refused" refuse "$r" \
+    claude git checkout -q --detach "$cpa"
+
 # --- Updates that publish nothing new -------------------------------------
 
 r="$root/nonew"
