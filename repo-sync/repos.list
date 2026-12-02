@@ -52,11 +52,12 @@ leave  git@github.com:greened/gaffer.git  concurrent-build-state
 leave  git@github.com:greened/gaffer.git  outgoing-messages-at-push
 
 # Pre-PR review scratch, kept as a safety net, the https second clones in
-# _wip, and the second clones in split-staging.
+# _wip, the second clones in split-staging and the agent-recipes backups.
 exclude-path  /tmp/*
 exclude-path  /private/tmp/*
 exclude-path  ~/projects/_wip/*
 exclude-path  ~/lib/split-staging/*
+exclude-path  ~/lib/agent-recipes-overlays/.backup-*
 
 # The Mac reaches the greened account only with this key.
 ssh-key  github.com/greened/*  ~/.ssh/greened-github  mac
