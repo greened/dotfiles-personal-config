@@ -28,6 +28,7 @@ repo  git@github.com:greened/quite.git
 push-trust  git@github.com:greened/quite.git
 repo  git@github.com:greened/quarry.git
 push-trust  git@github.com:greened/quarry.git
+repo  git@github.com:greened/reading-room.git
 repo  git@github.com:greened/slack-attention.git
 push-trust  git@github.com:greened/slack-attention.git
 repo  git@github.com:greened/tokenomics.git
