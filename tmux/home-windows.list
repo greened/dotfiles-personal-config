@@ -9,20 +9,22 @@
 # work list instead.  Read as DATA, not sourced by tmux -- hence `.list' and not
 # `.conf', which tmux.conf's overlay glob would pick up.
 #
-# mirv, dartt and freebook are not cloned on either work machine, so those three
-# fall back to $HOME there until they are.  The watcher dirs are VM-only, so they
-# fall back too.
+# mirv-project, dartt, freebook and EdgeMax are home-only and not cloned on either
+# work machine. A missing directory falls back to $HOME, as do the VM-only watcher
+# dirs on a home machine.
 #
-# The six shared with the work list -- quite, prevue-gaffer, gazette, dotfiles,
-# watch-queue, skills-sync -- keep the same names AND the same directories in both
-# contexts deliberately, so a window name means the same project and lands in the
-# same tree whichever list built it.
+# The seven shared with the work list (reading-room, quite, prevue-gaffer,
+# gazette, dotfiles, watch-queue, skills-sync) keep the same names AND the same
+# directories in both contexts deliberately, so a window name means the same
+# project and lands in the same tree whichever list built it.
 #
 # prevue-gaffer is one window because the pair is worked together, which is also
 # why the slug lines in SLUGS.map give either project's slug both memories.
-mirv            ~/projects/mirv
+mirv-project    ~/projects/mirv-project
 dartt           ~/projects/dartt
 freebook        ~/projects/freebook
+EdgeMax         ~/projects/EdgeMax
+reading-room    ~/projects/reading-room
 quite           ~/projects/quite
 prevue-gaffer   ~/projects/prevue
 gazette         ~/projects/gazette
