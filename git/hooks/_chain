@@ -1233,7 +1233,11 @@ if [ "$hook" = "pre-push" ] && [ -n "$ec_layer" ]; then
         [ ! -e "$l" ] && ln -s "$d" "$l" || ec_fail "cannot link $d into the view" \
           "make ${TMPDIR:-/tmp} writable or point TMPDIR at a dir that is, then push again."
       done <<< "$ec_found"
-      TIER_VOCAB="$ec_vocab" TIER_VOCAB_PY="$ec_tvpy" EXTRACT_ROOT="$out" SCRUB_TERMS="$ec_terms" \
+      # The pusher's environment must not swap a file, tool or module the
+      # check runs for one this hook did not check.
+      env -u LAYOUT_MACHINE_FILE -u LAYOUT_MODE_BIN -u LAYOUT_CLAUDE_DIR \
+        -u LAYOUT_ROOTS_FILE -u TIER_AUDIT -u PYTHONPATH -u BASH_ENV \
+        TIER_VOCAB="$ec_vocab" TIER_VOCAB_PY="$ec_tvpy" EXTRACT_ROOT="$out" SCRUB_TERMS="$ec_terms" \
         SCRUB_RULES="$hook_dir/scrub-rules.sh" \
         bash "$ec_tool" "$ec_layer" >&2 || rc=$?
       [ "$rc" = 0 ] || ec_fail "the $ec_layer layer did not pass in ${sha:0:12}" \

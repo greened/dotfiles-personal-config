@@ -1288,6 +1288,28 @@ may_reference = base"
           "$root/real-topic/base" topic
     ec_said '^LINK' "extract-check, real: the refusal names the link in the pushed commit"
 
+    # The pusher's environment must not swap the tools or the layer set the
+    # hook checked. An empty link checker prints no links and exits clean.
+    : > "$root/empty-audit.py"
+    real_pair "$root/real-env-audit/base"
+    put "$root/real-env-audit/base" main notes.md "see [[note-x]]"
+    TIER_AUDIT="$root/empty-audit.py" \
+        check "extract-check, real: an inherited TIER_AUDIT does not turn off the link check" \
+        refused "$root/real-env-audit/base" main
+    ec_said '^LINK' "extract-check, real: the TIER_AUDIT refusal names the link"
+
+    # A stand-in personal-private tree has no note-x, and tier-audit.py
+    # reports no link whose target it cannot find.
+    ec_other "$root/standin-private" personal-private 20 "base personal-private"
+    printf '%s\n' "$P/coding-agent-recipes/main" "$root/standin-private" \
+        > "$root/standin-layers"
+    real_pair "$root/real-env-machine/base"
+    put "$root/real-env-machine/base" main notes.md "see [[note-x]]"
+    LAYOUT_MACHINE_FILE="$root/standin-layers" \
+        check "extract-check, real: an inherited LAYOUT_MACHINE_FILE does not swap the layers" \
+        refused "$root/real-env-machine/base" main
+    ec_said '^LINK' "extract-check, real: the LAYOUT_MACHINE_FILE refusal names the link"
+
     # A same-layer worktree sorting after the pushed one (as main sorts
     # after compose in an umbrella) is left out of the view.
     real_umbrella() {
