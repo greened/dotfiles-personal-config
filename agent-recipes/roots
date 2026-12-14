@@ -1,0 +1,5 @@
+# Repo roots for the agent-recipes todo tools, deployed by link.sh to
+# ~/.config/agent-recipes/roots. One absolute or ~ path per line, highest
+# priority first. A work overlay may replace this file on its machines.
+~/projects
+~/lib
